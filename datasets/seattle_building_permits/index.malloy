@@ -1,0 +1,6 @@
+##" Seattle building permits from the City of Seattle (SDCI), 2005 to date: construction activity, permitted housing units, estimated project costs and permitting times.
+## dataset { title="Seattle Building Permits" }
+
+import { building_permits } from 'building_permits.malloy'
+
+export { building_permits }

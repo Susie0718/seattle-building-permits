@@ -1,0 +1,102 @@
+##! experimental.givens
+
+// Page 1: Construction & Housing Trends.
+// Every figure is grouped and filtered by the permit's ISSUE year.
+// Filters: PROJECT_CLASS, PERMIT_TYPE, YEAR_RANGE (issue year), from ../givens.malloy.
+// Layout and notes: construction_housing.jsx (same basename).
+
+import "../building_permits.malloy"
+import "../givens.malloy"
+import "site_common.malloy"
+
+#" Headline figures for issued permits and permitted housing units in the selected years.
+# artifact { title="Construction & Housing Trends" } dashboard { columns=6 }
+query: construction_housing is building_permits -> {
+  where:
+    project_class ~ $PROJECT_CLASS,
+    permit_type ~ $PERMIT_TYPE,
+    year(issued_date) ~ $YEAR_RANGE
+  # colspan=2
+  aggregate:
+    # label="Issued permits"
+    permits_issued
+    # label="Permitted housing units added"
+    permitted_units_added
+    # label="Net permitted housing units"
+    permitted_net_units
+    # label="Permitted units removed"
+    permitted_units_removed
+    # label="Units added on child permits"
+    permitted_units_added_on_child_permits
+    # label="Housing permits"
+    housing_permits
+}
+
+#" Issued permits per issue year, with new-building permits.
+query: issued_by_year is building_permits -> {
+  where:
+    project_class ~ $PROJECT_CLASS,
+    permit_type ~ $PERMIT_TYPE,
+    year(issued_date) ~ $YEAR_RANGE,
+    is_issued
+  group_by: issue_year is year(issued_date)
+  aggregate: permits_issued, new_building_permits_issued
+  order_by: issue_year
+}
+
+#" Issued permits per issue year by project class (residential vs non-residential).
+query: issued_by_year_and_class is building_permits -> {
+  where:
+    project_class ~ $PROJECT_CLASS,
+    permit_type ~ $PERMIT_TYPE,
+    year(issued_date) ~ $YEAR_RANGE,
+    is_issued
+  group_by:
+    issue_year is year(issued_date)
+    project_class
+  aggregate: permits_issued
+  order_by: issue_year, project_class
+}
+
+#" Permitted housing units added per issue year by housing category.
+query: housing_by_year_and_category is building_permits -> {
+  where:
+    project_class ~ $PROJECT_CLASS,
+    permit_type ~ $PERMIT_TYPE,
+    year(issued_date) ~ $YEAR_RANGE,
+    counts_for_housing
+  group_by:
+    issue_year is year(issued_date)
+    housing_category_label is
+      pick 'Not categorized' when housing_category = 'N/A'
+      else housing_category
+  aggregate: permitted_units_added, permitted_net_units
+  having: permitted_units_added > 0
+  order_by: issue_year
+}
+
+#" Permitted units added, removed and net per issue year.
+query: housing_by_year is building_permits -> {
+  where:
+    project_class ~ $PROJECT_CLASS,
+    permit_type ~ $PERMIT_TYPE,
+    year(issued_date) ~ $YEAR_RANGE,
+    counts_for_housing
+  group_by: issue_year is year(issued_date)
+  aggregate: permitted_units_added, permitted_units_removed, permitted_net_units
+  order_by: issue_year
+}
+
+#" The ten ZIP codes with the most net permitted housing units.
+query: top_zip_codes is building_permits -> {
+  where:
+    project_class ~ $PROJECT_CLASS,
+    permit_type ~ $PERMIT_TYPE,
+    year(issued_date) ~ $YEAR_RANGE,
+    counts_for_housing,
+    zip_code is not null
+  group_by: zip_code
+  aggregate: permitted_net_units, permitted_units_added, housing_permits
+  order_by: permitted_net_units desc
+  limit: 10
+}

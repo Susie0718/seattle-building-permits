@@ -1,0 +1,16 @@
+# Local raw CSV snapshot (~97 MB): reference only; the build streams the
+# official CSV from data.seattle.gov instead.
+Building_Permits.csv
+
+# macOS
+.DS_Store
+
+# Personal Claude Code settings
+.claude/settings.local.json
+
+# Vendor Malloy skills installed by `malloyyo init` (reinstalled in the dev container)
+.claude/skills/
+
+# DuckDB scratch files
+*.duckdb
+*.duckdb.wal

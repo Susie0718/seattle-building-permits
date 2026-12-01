@@ -1,0 +1,108 @@
+##! experimental.givens
+
+// Page 2: Project Costs & Permitting Efficiency.
+// Cost figures are filtered and grouped by ISSUE year; permitting times by
+// APPLICATION year (the cohort a permit was applied for in).
+// Filters: PROJECT_CLASS, PERMIT_TYPE, YEAR_RANGE, from ../givens.malloy.
+// Medians come from the model's nearest-rank median views (refinements apply
+// the filters before the median is taken). Layout: costs_efficiency.jsx.
+
+import "../building_permits.malloy"
+import "../givens.malloy"
+import "site_common.malloy"
+
+#" Headline cost and permitting-time figures for the selected filters.
+# artifact { title="Project Costs & Permitting Efficiency" } dashboard { columns=6 }
+query: costs_efficiency is building_permits -> {
+  where:
+    project_class ~ $PROJECT_CLASS,
+    permit_type ~ $PERMIT_TYPE
+  # colspan=2
+  aggregate:
+    # label="Issued Building permits with a cost estimate"
+    cost_permits_in_years is cost_permits { where: year(issued_date) ~ $YEAR_RANGE }
+    # label="Applications (selected application years)"
+    applications is permits_applied { where: year(applied_date) ~ $YEAR_RANGE }
+    # label="Share of those applications issued so far"
+    # percent
+    applications_issued_share is
+      count() { where: year(applied_date) ~ $YEAR_RANGE and is_issued }
+        / nullif(permits_applied { where: year(applied_date) ~ $YEAR_RANGE }, 0)
+    # label="Applications still open"
+    open_applications_in_years is open_applications { where: year(applied_date) ~ $YEAR_RANGE }
+}
+
+#" Median estimated cost (KPI): issued Building permits with a positive estimate, selected issue years.
+query: kpi_median_cost is building_permits -> median_estimated_cost + {
+  where:
+    project_class ~ $PROJECT_CLASS,
+    permit_type ~ $PERMIT_TYPE,
+    year(issued_date) ~ $YEAR_RANGE
+}
+
+#" Median calendar days from application to issue (KPI), selected application years (nearest-rank, same method as the model's median views).
+query: kpi_median_days_to_issue is building_permits -> {
+  where:
+    project_class ~ $PROJECT_CLASS,
+    permit_type ~ $PERMIT_TYPE,
+    year(applied_date) ~ $YEAR_RANGE,
+    days_to_issue is not null
+  group_by: days_to_issue
+  aggregate: c is count()
+  calculate:
+    cum is sum_cumulative(c)
+    tot is sum_window(c)
+  order_by: days_to_issue
+} -> {
+  aggregate:
+    median_days_to_issue is min(days_to_issue) { where: cum >= 0.5 * tot }
+    timed_permits is max(tot)
+}
+
+#" Median estimated cost per issue year.
+query: median_cost_by_year is building_permits -> median_estimated_cost_by_issued_year + {
+  where:
+    project_class ~ $PROJECT_CLASS,
+    permit_type ~ $PERMIT_TYPE,
+    year(issued_date) ~ $YEAR_RANGE
+}
+
+#" Median days from application to issue by project class and work type, selected application years.
+query: median_days_by_work_type is building_permits -> median_days_to_issue_by_work_type + {
+  where:
+    project_class ~ $PROJECT_CLASS,
+    permit_type ~ $PERMIT_TYPE,
+    year(applied_date) ~ $YEAR_RANGE
+}
+
+#" Median City review days per application year (permits with review data, 2018 on).
+query: city_review_by_year is building_permits -> median_city_review_days_by_application_year + {
+  where:
+    project_class ~ $PROJECT_CLASS,
+    permit_type ~ $PERMIT_TYPE,
+    year(applied_date) ~ $YEAR_RANGE
+}
+
+#" Median applicant correction days per application year (permits with review data, 2018 on).
+query: correction_by_year is building_permits -> median_applicant_correction_days_by_application_year + {
+  where:
+    project_class ~ $PROJECT_CLASS,
+    permit_type ~ $PERMIT_TYPE,
+    year(applied_date) ~ $YEAR_RANGE
+}
+
+#" Cohort completeness per application year: share issued so far and applications still open.
+query: cohort_status_by_year is building_permits -> efficiency_by_application_year + {
+  where:
+    project_class ~ $PROJECT_CLASS,
+    permit_type ~ $PERMIT_TYPE,
+    year(applied_date) ~ $YEAR_RANGE
+}
+
+#" Number and total estimated value of cost permits by order-of-magnitude band, selected issue years.
+query: cost_distribution_filtered is building_permits -> cost_distribution + {
+  where:
+    project_class ~ $PROJECT_CLASS,
+    permit_type ~ $PERMIT_TYPE,
+    year(issued_date) ~ $YEAR_RANGE
+}

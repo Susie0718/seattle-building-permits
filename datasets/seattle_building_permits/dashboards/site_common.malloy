@@ -1,0 +1,15 @@
+// Shared include for both dashboards (no `# artifact` tag, so it is not a
+// dashboard itself). Holds the data-freshness query.
+
+import "../building_permits.malloy"
+
+#" Data freshness: the latest application, issue and completion dates in the published data. Deliberately unfiltered, so it always describes the whole dataset produced by the pipeline.
+query: data_freshness is building_permits -> {
+  aggregate:
+    latest_applied_date is max(applied_date)::date
+    latest_issued_date is max(issued_date)::date
+    latest_completed_date is max(completed_date)::date
+    latest_issue_year is year(max(issued_date))
+    latest_application_year is year(max(applied_date))
+    permit_records is permit_count
+}

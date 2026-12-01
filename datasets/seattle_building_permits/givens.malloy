@@ -1,0 +1,34 @@
+##! experimental.givens
+
+// Dashboard filter controls (Malloy givens), shared by every dashboard in
+// datasets/seattle_building_permits/dashboards/. Each dashboard decides which
+// fields a given filters; the source itself stays unfiltered.
+
+import "building_permits.malloy"
+
+given:
+  #" Project class filter; empty means all classes.
+  # label="Project class" control=select suggest { query=project_class_suggest dimension=project_class }
+  PROJECT_CLASS :: filter<string> is f''
+
+  #" Permit type filter (one or more); empty means all types. Housing and cost figures only ever include Building permits.
+  # label="Permit type" control=multiselect suggest { query=permit_type_suggest dimension=permit_type }
+  PERMIT_TYPE :: filter<string> is f''
+
+  #" Calendar-year range. Applied to the ISSUE year for activity, housing and cost, and to the APPLICATION year for permitting times. Defaults to 2018 onward.
+  # label="Years" range_min=2005 range_max=2026
+  YEAR_RANGE :: filter<number> is f'>= 2018'
+
+#" Project classes present in the data, for the Project class dropdown.
+query: project_class_suggest is building_permits -> {
+  group_by: project_class
+  order_by: project_class
+}
+
+#" Permit types present in the data (most common first), narrowed by the chosen project class.
+query: permit_type_suggest is building_permits -> {
+  where: project_class ~ $PROJECT_CLASS
+  group_by: permit_type
+  aggregate: permit_count
+  order_by: permit_count desc
+}

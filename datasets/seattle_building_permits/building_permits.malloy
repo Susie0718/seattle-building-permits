@@ -1,0 +1,598 @@
+##! experimental.access_modifiers
+
+// Seattle Building Permits semantic model.
+//
+// Data: data/building_permits.parquet, built by scripts/build_data.sh from the
+// City of Seattle SDCI "Building Permits" dataset (data.seattle.gov, 76t5-zqzr).
+// Column meanings: data_dictionary.md. Cleaning decisions: data_quality.md.
+//
+// Analytical scopes (decided 2026-11-30):
+//   - Construction activity trends use ISSUED dates.
+//   - Permitting efficiency uses APPLICATION year cohorts.
+//   - Housing measures: issued Building permits (including phased -PH permits),
+//     excluding Expired, Withdrawn, Canceled and Denied statuses. These are
+//     PERMITTED units, not housing actually built.
+//   - Cost measures: issued Building permits with a positive estimated cost.
+//     No upper cap. Median is the preferred statistic.
+//   - Every record is kept; 2018 onward is only the dashboard default period.
+//
+// Median: this Malloy build cannot express a median as a reusable measure
+// (custom SQL aggregates compile as scalars). Medians are therefore provided as
+// views using the nearest-rank method: the smallest value whose cumulative count
+// reaches 50% (for an even count, the lower of the two middle values).
+
+#" One row per Seattle permit record: permits applied and issued, permitted housing units, estimated project costs and permitting times.
+#(agent) Grain: one row per permit_num. Trends of activity, housing and cost group by issued_year or issued_month; permitting efficiency groups by applied_year (application cohort).
+#(agent) Housing measures (permitted_*) count issued Building permits, including phased -PH permits, excluding Expired/Withdrawn/Canceled/Denied. They are PERMITTED units, not completed housing. Never sum raw housing columns: demolition permits repeat the new building's units.
+#(agent) Cost measures use estimated_cost: issued Building permits with a positive applicant estimate, no upper cap. Report the median (median_estimated_cost views) before the mean or total; a few huge projects dominate totals.
+#(agent) Medians are views (nearest-rank), not measures: run a median_* view and refine it with a where clause for filtering. Review-time fields (city_review_days, applicant_correction_days, total_review_days, review_cycles) only cover applications from 2018 on.
+#(agent) Recent application cohorts are incomplete: slow permits are not yet issued, so their timings look shorter. Check open_applications and application_issued_share. Dashboards default to 2018 onward; earlier records remain available.
+source: building_permits is duckdb.table('data/building_permits.parquet') include {
+  public:
+    #" SDCI permit tracking number, unique per row; the suffix is the record type (CN building, PH phased, DM demolition, EX exemption, RR roof, GR grading, BK/CC other building).
+    permit_num
+
+    #" Detailed project class as published: Single Family/Duplex, Multifamily, Commercial, Institutional, Industrial, Vacant Land or N/A.
+    permit_class
+
+    #" Brief description of the work, as published. Can change before issue; very long descriptions are truncated at the source.
+    description
+
+    #" Date SDCI accepted the application as complete. Missing for 46k records (mostly exemptions and early-stage records); 21 placeholder dates of 1900-01-01 were set to null.
+    applied_date
+
+    #" Date SDCI issued the permit. Null means not (yet) issued. Use for construction activity trends.
+    issued_date
+
+    #" Date all inspections were completed. Null for permits still under inspection or never issued. Not a measure of housing actually built.
+    completed_date
+
+    #" Current life-cycle status as published (the latest fully completed process step). See status_group for a grouped version.
+    status_current
+
+    #" Land use (MUP) permit related to this permit, if any.
+    related_mup
+
+    #" Street address of the project as published.
+    original_address_1
+
+    #" Contractor(s) associated with the permit, as published. Mostly missing (83%).
+    contractor_company_name
+
+    #" Link to the permit's full record on SDCI's website.
+    # link
+    link
+
+    #" Worksite latitude (WGS84). Missing for 1,146 'unaddressable' permits.
+    latitude
+
+    #" Worksite longitude (WGS84). Missing for 1,146 'unaddressable' permits.
+    longitude
+
+    #" Date SDCI completed the initial plan review. Populated mainly for applications from 2018 on.
+    initial_review_complete_date
+
+    #" Date SDCI completed all plan reviews. Populated mainly for applications from 2018 on.
+    plan_review_complete_date
+
+    #" Date the permit was ready to issue, pending payment of final fees. Populated mainly from 2018 on.
+    ready_to_issue_date
+
+    #" Zoning code at the project location. Only about 15% of records have it.
+    zoning
+
+    #" Type of housing created, as published: Large Multifamily, Middle Housing, Single-Family Add/Alt, Commercial Add/Alt, Multifamily - Other, Pre-Approved DADU Plans, or N/A (not applicable or not categorised).
+    housing_category
+
+    #" Permit number of the overarching (parent) permit, if any. Child permits usually describe separate buildings on one site.
+    parent_permit_num
+
+    #" SDCI Development Site number(s); may hold several comma-separated IDs.
+    development_site
+
+  internal:
+    #" Raw residential / non-residential / N/A class; use project_class instead.
+    permit_class_mapped
+
+    #" Raw permit type with the long exemption label; use permit_type instead.
+    permit_type_mapped
+
+    #" Raw permit type description (has blank and 'NONE' values and a misspelling); use permit_type_detail or work_type instead.
+    permit_type_desc
+
+    #" Raw net housing-unit change on any permit. Demolition permits repeat the replacement building's units, so summing this double counts; use permitted_net_units.
+    housing_units
+
+    #" Raw units removed on any permit; double counts across demolition and building permits. Use permitted_units_removed.
+    housing_units_removed
+
+    #" Raw units added on any permit; demolition permits repeat the new building's units. Use permitted_units_added.
+    housing_units_added
+
+    #" Raw estimated project cost on any permit, including unissued applications and demolition permits that copy the building permit's cost. Use estimated_cost or the cost measures.
+    est_project_cost
+
+    #" Officially defined but empty in every record.
+    expires_date
+
+    #" Raw city text with case variants and typos (SEATTLE, Seattle, SEATTTLE...).
+    original_city
+
+    #" Raw state text (one lower-case 'wa').
+    original_state
+
+    #" Raw ZIP text including short or invalid codes; use zip_code.
+    original_zip
+
+    #" Text '(latitude, longitude)'; always duplicates latitude and longitude.
+    location_1
+
+    #" Raw total plan-review days; includes negatives and pre-2018 values from long-running cases only. Use total_review_days.
+    total_days_plan_review
+
+    #" Raw days to initial plan review; includes negatives.
+    days_initial_plan_review
+
+    #" Raw city-controlled review days; includes negatives. Use city_review_days.
+    days_plan_review_city
+
+    #" Raw applicant correction days; 0 here usually means 'no review recorded', not zero days. Use applicant_correction_days.
+    days_out_corrections
+
+    #" Raw review cycle count; 0 for most records without review data. Use review_cycles.
+    number_review_cycles
+
+    #" Raw city-controlled days to issue; sparse (about 7.4k records, mainly 2018-2025).
+    days_issue_permit_city
+
+    #" Raw dwelling unit type (85% blank); use dwelling_unit_type_label.
+    dwelling_unit_type
+
+    #" Raw 0/1 flag: permit uses a pre-approved DADU plan; use uses_standard_plan.
+    standard_plan
+
+    #" Raw 0/1 flag: permit depends on another permit application; use is_dependent_permit.
+    dependent_building
+} extend {
+  primary_key: permit_num
+
+  dimension:
+    // ---------- Time ----------
+    #" Calendar year the application was accepted. Use as the cohort for permitting efficiency.
+    applied_year is applied_date.year
+
+    #" Calendar month the application was accepted.
+    applied_month is applied_date.month
+
+    #" Calendar year the permit was issued. Use for construction activity, housing and cost trends.
+    issued_year is issued_date.year
+
+    #" Calendar month the permit was issued. The latest month in the data is partial.
+    issued_month is issued_date.month
+
+    #" Calendar year all inspections were completed.
+    completed_year is completed_date.year
+
+    // ---------- Classification ----------
+    #" Residential, Non-Residential, or Not classified (published as N/A; none after 2018).
+    project_class is pick 'Not classified' when permit_class_mapped = 'N/A' else permit_class_mapped
+
+    #" Permit type: Building, Demolition, Roof, Grading, or ECA/shoreline exemption. Exemptions have no application or issue dates, so they never appear in date trends.
+    permit_type is
+      pick 'ECA/shoreline exemption'
+        when permit_type_mapped = 'ECA and Shoreline Exemption/Street Improvement Exception Request'
+      else permit_type_mapped
+
+    #" Detailed permit type (New, Addition/Alteration, Demolition...); blank and 'NONE' become 'Not specified' and 'Tenant Improvment' is corrected.
+    permit_type_detail is
+      pick 'Not specified' when permit_type_desc is null or permit_type_desc = 'NONE'
+      pick 'Tenant Improvement' when permit_type_desc = 'Tenant Improvment'
+      else permit_type_desc
+
+    #" Kind of work for comparisons: New building, Addition/alteration, Tenant improvement, Other building work, Demolition, Roof, Grading or ECA/shoreline exemption.
+    work_type is
+      pick 'New building'
+        when permit_type_mapped = 'Building' and permit_type_desc = 'New'
+      pick 'Addition/alteration'
+        when permit_type_mapped = 'Building' and permit_type_desc = 'Addition/Alteration'
+      pick 'Tenant improvement'
+        when permit_type_mapped = 'Building'
+          and permit_type_desc ? 'Tenant Improvment' | 'Tenant Improvement Pre-Approval'
+      pick 'Other building work' when permit_type_mapped = 'Building'
+      pick 'ECA/shoreline exemption'
+        when permit_type_mapped = 'ECA and Shoreline Exemption/Street Improvement Exception Request'
+      else permit_type_mapped
+
+    #" Record type from the permit-number suffix: CN, PH (phased), DM, EX, RR, GR, BK or CC.
+    record_type is regexp_extract(permit_num, r'[A-Z]+')
+
+    #" True for phased permits (-PH). They are Building permits and carry the units of large phased projects.
+    is_phased_permit is permit_num ~ r'-PH$'
+
+    #" Status grouped for analysis: Completed, Issued (active), Expired, Withdrawn/canceled/denied, Closed (meaning undocumented), or In application or review.
+    status_group is
+      pick 'Completed' when status_current ? 'Completed' | 'Inspections Completed'
+      pick 'Issued (active)' when status_current ? 'Issued' | 'Phase Issued' | 'Approved to Occupy'
+      pick 'Expired' when status_current = 'Expired'
+      pick 'Withdrawn/canceled/denied' when status_current ? 'Withdrawn' | 'Canceled' | 'Denied'
+      pick 'Closed' when status_current = 'Closed'
+      else 'In application or review'
+
+    #" True when the permit has an issue date.
+    is_issued is issued_date is not null
+
+    #" True when the status is Expired, Withdrawn, Canceled or Denied: the permitted work is not expected to proceed. 'Closed' is not included because its meaning is undocumented.
+    is_invalid_status is status_current ? 'Expired' | 'Withdrawn' | 'Canceled' | 'Denied'
+
+    #" True for an application not yet issued and still in progress (not withdrawn, canceled, denied, expired or closed). Recent application cohorts are incomplete while these remain.
+    is_open_application is
+      applied_date is not null
+        and issued_date is null
+        and not (status_current ? 'Withdrawn' | 'Canceled' | 'Denied' | 'Expired' | 'Closed')
+
+    // ---------- Housing ----------
+    #" True when the permit counts toward permitted housing: an issued Building permit (including phased permits) whose status is not Expired, Withdrawn, Canceled or Denied.
+    counts_for_housing is
+      permit_type_mapped = 'Building' and issued_date is not null and not is_invalid_status
+
+    #" Dwelling unit type as published (Detached Single-Family, Townhouse, Apartment...); blank becomes 'Not specified' (85% of records).
+    dwelling_unit_type_label is dwelling_unit_type ?? 'Not specified'
+
+    #" True when the permit uses a pre-approved DADU (backyard cottage) plan; null where not recorded.
+    uses_standard_plan is pick true when standard_plan = '1' pick false when standard_plan = '0' else null
+
+    #" True when the permit depends on another permit application (usually a child of parent_permit_num).
+    is_dependent_permit is dependent_building = '1'
+
+    // ---------- Geography ----------
+    #" Five-digit ZIP code of the project; null when missing or not a 5-digit code (17 placeholder zeros and 15 short codes).
+    zip_code is pick original_zip when original_zip ~ r'^[0-9]{5}$' else null
+
+    // ---------- Cost ----------
+    #" Estimated project cost in USD, only for issued Building permits with a positive estimate (else null). An applicant estimate, not actual spending; not inflation-adjusted.
+    # currency
+    estimated_cost is
+      pick est_project_cost
+        when permit_type_mapped = 'Building' and issued_date is not null and est_project_cost > 0
+      else null
+
+    #" Order-of-magnitude band of estimated_cost (under $10K, $10K-100K, $100K-1M, $1M-10M, $10M-100M, $100M+). Fixed decade boundaries are a presentation choice, not derived from the data.
+    estimated_cost_band is
+      pick '1. Under $10K' when estimated_cost < 10000
+      pick '2. $10K-100K' when estimated_cost < 100000
+      pick '3. $100K-1M' when estimated_cost < 1000000
+      pick '4. $1M-10M' when estimated_cost < 10000000
+      pick '5. $10M-100M' when estimated_cost < 100000000
+      pick '6. $100M+' when estimated_cost >= 100000000
+      else null
+
+    // ---------- Permitting efficiency ----------
+    #" Calendar days from application to issue; null when either date is missing or issue precedes application (14 invalid records). Same-day issues are 0 and kept.
+    days_to_issue is
+      pick days(applied_date to issued_date) when applied_date <= issued_date
+      else null
+
+    #" True when the permit was issued on its application day (mostly over-the-counter residential alterations).
+    is_same_day_issue is days_to_issue = 0
+
+    #" True when review-time fields are reliable: application accepted in 2018 or later and a total plan-review time is recorded. Earlier values exist only for long-running cases and are excluded.
+    has_review_data is applied_date >= @2018 and total_days_plan_review is not null
+
+    #" Total plan-review days (application to all reviews complete); only where has_review_data and not negative. Roughly city review days plus applicant correction days.
+    total_review_days is
+      pick total_days_plan_review when has_review_data and total_days_plan_review >= 0
+      else null
+
+    #" Days the application was in the City's control during plan review; only where has_review_data and not negative.
+    city_review_days is
+      pick days_plan_review_city when has_review_data and days_plan_review_city >= 0
+      else null
+
+    #" Days the applicant spent making corrections during plan review; only where has_review_data and not negative. A real 0 means no corrections were needed.
+    applicant_correction_days is
+      pick days_out_corrections when has_review_data and days_out_corrections >= 0
+      else null
+
+    #" Number of plan-review cycles completed; only where has_review_data.
+    review_cycles is pick number_review_cycles when has_review_data else null
+
+  measure:
+    // ---------- Construction activity ----------
+    #" Number of permit records in the current filter, of any type or status.
+    permit_count is count()
+
+    #" Permits with an application date. Group by applied_year or applied_month.
+    permits_applied is count() { where: applied_date is not null }
+
+    #" Permits with an issue date. Group by issued_year or issued_month for activity trends.
+    permits_issued is count() { where: is_issued }
+
+    #" Issued Building permits for new buildings (work_type = New building).
+    new_building_permits_issued is count() { where: is_issued and work_type = 'New building' }
+
+    #" Permits with an inspections-completed date.
+    permits_completed is count() { where: completed_date is not null }
+
+    #" Share of applications that have been issued so far. Low for recent cohorts because many are still open.
+    # percent
+    application_issued_share is
+      count() { where: applied_date is not null and is_issued } / nullif(permits_applied, 0)
+
+    #" Applications still in progress (see is_open_application). A large count means the cohort's timing results are incomplete.
+    open_applications is count() { where: is_open_application }
+
+    // ---------- Housing (permitted, not built) ----------
+    #" Housing units added on permits that count_for_housing. Permitted units, not completed construction. A small share may repeat a parent permit's units (see permitted_units_added_on_child_permits).
+    permitted_units_added is housing_units_added.sum() { where: counts_for_housing }
+
+    #" Housing units removed on permits that count_for_housing. Demolition permits are excluded, so removals recorded only on a demolition permit are not counted.
+    permitted_units_removed is housing_units_removed.sum() { where: counts_for_housing }
+
+    #" Net permitted housing units (added minus removed) on permits that count_for_housing.
+    permitted_net_units is housing_units.sum() { where: counts_for_housing }
+
+    #" Number of permits that count_for_housing and add at least one unit.
+    housing_permits is count() { where: counts_for_housing and housing_units_added > 0 }
+
+    #" Permitted units added on child permits (those with a parent_permit_num): the upper bound of permitted_units_added that could duplicate a parent's units (7.7% overall; see data_quality.md).
+    permitted_units_added_on_child_permits is
+      housing_units_added.sum() { where: counts_for_housing and parent_permit_num is not null }
+
+    // ---------- Estimated project cost ----------
+    #" Issued Building permits with a positive estimated cost (the population behind every cost measure).
+    cost_permits is count() { where: estimated_cost is not null }
+
+    #" Sum of estimated_cost. Dominated by a few very large projects; prefer the median views.
+    # currency
+    total_estimated_cost is estimated_cost.sum()
+
+    #" Mean of estimated_cost. Pulled far above the typical permit by large projects; prefer the median views.
+    # currency
+    average_estimated_cost is estimated_cost.avg()
+
+    #" Share of issued Building permits that report a positive estimated cost (about 83-86% before 2018, 100% from 2021).
+    # percent
+    cost_reporting_share is
+      cost_permits / nullif(count() { where: permit_type_mapped = 'Building' and is_issued }, 0)
+
+    // ---------- Permitting efficiency ----------
+    #" Permits with a valid days_to_issue (issued, not before applied).
+    timed_permits is count() { where: days_to_issue is not null }
+
+    #" Mean calendar days from application to issue. Skewed by long cases; prefer median views. Recent cohorts include only the permits issued so far.
+    average_days_to_issue is days_to_issue.avg()
+
+    #" Share of timed permits issued on their application day.
+    # percent
+    same_day_issue_share is count() { where: is_same_day_issue } / nullif(timed_permits, 0)
+
+    #" Permits with reliable review data (has_review_data).
+    reviewed_permits is count() { where: has_review_data }
+
+    #" Mean total plan-review days where has_review_data.
+    average_total_review_days is total_review_days.avg()
+
+    #" Mean City-controlled review days where has_review_data.
+    average_city_review_days is city_review_days.avg()
+
+    #" Mean applicant correction days where has_review_data (zeros for no corrections included).
+    average_applicant_correction_days is applicant_correction_days.avg()
+
+    #" Mean number of plan-review cycles where has_review_data.
+    average_review_cycles is review_cycles.avg()
+
+  // ---------- Views: construction activity (issued dates) ----------
+  #" Permits issued per year, with new-building permits and housing-scope context.
+  view: activity_by_issued_year is {
+    where: is_issued
+    group_by: issued_year
+    aggregate: permits_issued, new_building_permits_issued, permits_completed
+    order_by: issued_year
+  }
+
+  #" Permits issued per month; the latest month is partial.
+  view: activity_by_issued_month is {
+    where: is_issued
+    group_by: issued_month
+    aggregate: permits_issued
+    order_by: issued_month
+  }
+
+  #" Permits issued per year by project class (Residential / Non-Residential / Not classified).
+  view: issued_by_year_and_class is {
+    where: is_issued
+    group_by: issued_year, project_class
+    aggregate: permits_issued
+    order_by: issued_year, project_class
+  }
+
+  #" Permits issued by permit type and work type.
+  view: issued_by_work_type is {
+    where: is_issued
+    group_by: permit_type, work_type
+    aggregate: permits_issued
+    order_by: permits_issued desc
+  }
+
+  // ---------- Views: housing (permitted units) ----------
+  #" Permitted housing units added, removed and net by issue year.
+  view: housing_by_issued_year is {
+    where: counts_for_housing
+    group_by: issued_year
+    aggregate:
+      permitted_units_added
+      permitted_units_removed
+      permitted_net_units
+      housing_permits
+    order_by: issued_year
+  }
+
+  #" Permitted net housing units by housing category.
+  view: housing_by_category is {
+    where: counts_for_housing
+    group_by: housing_category
+    aggregate: permitted_net_units, permitted_units_added, housing_permits
+    order_by: permitted_net_units desc
+  }
+
+  #" Permitted net housing units by ZIP code.
+  view: housing_by_zip is {
+    where: counts_for_housing
+    group_by: zip_code
+    aggregate: permitted_net_units, permitted_units_added, housing_permits
+    order_by: permitted_net_units desc
+  }
+
+  // ---------- Views: estimated cost ----------
+  #" Cost permits, total, mean and reporting share by issue year (see the median views for the typical cost).
+  view: cost_by_issued_year is {
+    where: permit_type_mapped = 'Building' and is_issued
+    group_by: issued_year
+    aggregate: cost_permits, total_estimated_cost, average_estimated_cost, cost_reporting_share
+    order_by: issued_year
+  }
+
+  #" Number and total value of cost permits by order-of-magnitude cost band.
+  view: cost_distribution is {
+    where: estimated_cost is not null
+    group_by: estimated_cost_band
+    aggregate: cost_permits, total_estimated_cost
+    order_by: estimated_cost_band
+  }
+
+  #" Median estimated cost (nearest-rank) of issued Building permits with a positive cost, overall.
+  view: median_estimated_cost is {
+    where: estimated_cost is not null
+    group_by: estimated_cost
+    aggregate: c is count()
+    calculate:
+      cum is sum_cumulative(c)
+      tot is sum_window(c)
+    order_by: estimated_cost
+  } -> {
+    aggregate:
+      median_estimated_cost is min(estimated_cost) { where: cum >= 0.5 * tot }
+      cost_permits is max(tot)
+  }
+
+  #" Median estimated cost (nearest-rank) by issue year.
+  view: median_estimated_cost_by_issued_year is {
+    where: estimated_cost is not null
+    group_by: issued_year, estimated_cost
+    aggregate: c is count()
+    calculate:
+      cum is sum_cumulative(c) { partition_by: issued_year }
+      tot is sum_window(c) { partition_by: issued_year }
+    order_by: issued_year, estimated_cost
+  } -> {
+    group_by: issued_year
+    aggregate:
+      median_estimated_cost is min(estimated_cost) { where: cum >= 0.5 * tot }
+      cost_permits is max(tot)
+    order_by: issued_year
+  }
+
+  #" Median estimated cost (nearest-rank) by project class and work type.
+  view: median_estimated_cost_by_work_type is {
+    where: estimated_cost is not null
+    group_by: project_class, work_type, estimated_cost
+    aggregate: c is count()
+    calculate:
+      cum is sum_cumulative(c) { partition_by: project_class, work_type }
+      tot is sum_window(c) { partition_by: project_class, work_type }
+    order_by: project_class, work_type, estimated_cost
+  } -> {
+    group_by: project_class, work_type
+    aggregate:
+      median_estimated_cost is min(estimated_cost) { where: cum >= 0.5 * tot }
+      cost_permits is max(tot)
+    order_by: cost_permits desc
+  }
+
+  // ---------- Views: permitting efficiency (application cohorts) ----------
+  #" Application cohorts: volume, share issued so far, open applications, and mean timings. Recent cohorts are incomplete.
+  view: efficiency_by_application_year is {
+    where: applied_date is not null
+    group_by: applied_year
+    aggregate:
+      permits_applied
+      application_issued_share
+      open_applications
+      timed_permits
+      average_days_to_issue
+      same_day_issue_share
+      reviewed_permits
+      average_city_review_days
+      average_applicant_correction_days
+      average_review_cycles
+    order_by: applied_year
+  }
+
+  #" Median days from application to issue (nearest-rank) by application year. Recent cohorts include only permits issued so far.
+  view: median_days_to_issue_by_application_year is {
+    where: days_to_issue is not null
+    group_by: applied_year, days_to_issue
+    aggregate: c is count()
+    calculate:
+      cum is sum_cumulative(c) { partition_by: applied_year }
+      tot is sum_window(c) { partition_by: applied_year }
+    order_by: applied_year, days_to_issue
+  } -> {
+    group_by: applied_year
+    aggregate:
+      median_days_to_issue is min(days_to_issue) { where: cum >= 0.5 * tot }
+      timed_permits is max(tot)
+    order_by: applied_year
+  }
+
+  #" Median days from application to issue (nearest-rank) by project class and work type.
+  view: median_days_to_issue_by_work_type is {
+    where: days_to_issue is not null
+    group_by: project_class, work_type, days_to_issue
+    aggregate: c is count()
+    calculate:
+      cum is sum_cumulative(c) { partition_by: project_class, work_type }
+      tot is sum_window(c) { partition_by: project_class, work_type }
+    order_by: project_class, work_type, days_to_issue
+  } -> {
+    group_by: project_class, work_type
+    aggregate:
+      median_days_to_issue is min(days_to_issue) { where: cum >= 0.5 * tot }
+      timed_permits is max(tot)
+    order_by: timed_permits desc
+  }
+
+  #" Median City review days (nearest-rank) by application year, 2018 on.
+  view: median_city_review_days_by_application_year is {
+    where: city_review_days is not null
+    group_by: applied_year, city_review_days
+    aggregate: c is count()
+    calculate:
+      cum is sum_cumulative(c) { partition_by: applied_year }
+      tot is sum_window(c) { partition_by: applied_year }
+    order_by: applied_year, city_review_days
+  } -> {
+    group_by: applied_year
+    aggregate:
+      median_city_review_days is min(city_review_days) { where: cum >= 0.5 * tot }
+      reviewed_permits is max(tot)
+    order_by: applied_year
+  }
+
+  #" Median applicant correction days (nearest-rank) by application year, 2018 on.
+  view: median_applicant_correction_days_by_application_year is {
+    where: applicant_correction_days is not null
+    group_by: applied_year, applicant_correction_days
+    aggregate: c is count()
+    calculate:
+      cum is sum_cumulative(c) { partition_by: applied_year }
+      tot is sum_window(c) { partition_by: applied_year }
+    order_by: applied_year, applicant_correction_days
+  } -> {
+    group_by: applied_year
+    aggregate:
+      median_applicant_correction_days is min(applicant_correction_days) { where: cum >= 0.5 * tot }
+      reviewed_permits is max(tot)
+    order_by: applied_year
+  }
+}
