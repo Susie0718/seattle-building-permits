@@ -63,7 +63,11 @@ function useYearRange(maxYear) {
 }
 
 function Header({ page, freshness }) {
-  const siblings = (typeof window !== "undefined" && window.__DASHBOARDS__) || [];
+  // Dev and hosted runtimes list sibling dashboards in __DASHBOARDS__; the static
+  // bundle does not, so fall back to the other page's static file name there.
+  const listed = (typeof window !== "undefined" && window.__DASHBOARDS__) || [];
+  const siblings = listed.length ? listed
+    : [{ name: "construction_housing", title: "Construction & Housing Trends", href: "./seattle_building_permits.construction_housing.html" }];
   const { f } = freshness;
   return (
     <header style={{ marginBottom: 16 }}>
