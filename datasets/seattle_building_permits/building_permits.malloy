@@ -4,6 +4,9 @@
 //
 // Data: data/building_permits.parquet, built by scripts/build_data.sh from the
 // City of Seattle SDCI "Building Permits" dataset (data.seattle.gov, 76t5-zqzr).
+// The model reads the copy published in this repository through its public
+// GitHub raw URL, so the dashboards always show the latest committed refresh
+// (the refresh-data workflow updates that file; no site rebuild is needed).
 // Column meanings: data_dictionary.md. Cleaning decisions: data_quality.md.
 //
 // Analytical scopes (decided 2026-11-30):
@@ -27,7 +30,7 @@
 #(agent) Cost measures use estimated_cost: issued Building permits with a positive applicant estimate, no upper cap. Report the median (median_estimated_cost views) before the mean or total; a few huge projects dominate totals.
 #(agent) Medians are views (nearest-rank), not measures: run a median_* view and refine it with a where clause for filtering. Review-time fields (city_review_days, applicant_correction_days, total_review_days, review_cycles) only cover applications from 2018 on.
 #(agent) Recent application cohorts are incomplete: slow permits are not yet issued, so their timings look shorter. Check open_applications and application_issued_share. Dashboards default to 2018 onward; earlier records remain available.
-source: building_permits is duckdb.table('data/building_permits.parquet') include {
+source: building_permits is duckdb.table('https://raw.githubusercontent.com/Susie0718/seattle-building-permits/main/data/building_permits.parquet') include {
   public:
     #" SDCI permit tracking number, unique per row; the suffix is the record type (CN building, PH phased, DM demolition, EX exemption, RR roof, GR grading, BK/CC other building).
     permit_num
