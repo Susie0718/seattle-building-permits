@@ -17,7 +17,7 @@ and permitting times. A scheduled pipeline is set up to keep the data current.
 | Description | All building permits issued or in progress within the city of Seattle |
 | License | Public Domain |
 | Update frequency | Daily (per the City's metadata) |
-| Data in this repo (as of the December 2, 2026 refresh) | 194,564 permit records, 41 columns; latest activity date December 1, 2026. The dashboards always show the current count and date. |
+| Data in this repo (as of the December 3, 2026 UTC refresh) | 194,564 permit records, 41 columns; latest activity date December 1, 2026. The dashboards always show the current count and date. |
 
 The official column definitions are in [`data_dictionary.md`](data_dictionary.md).
 The cleaning decisions and known data issues are in [`data_quality.md`](data_quality.md).
@@ -104,7 +104,11 @@ Scheduled runs are best-effort on GitHub and can start late.
 
 ### Refresh verification
 
-The first scheduled run completed successfully and was verified end to end. Two dates matter here, and they differ:
+Both a scheduled run and a manual run have completed successfully and been verified end to end.
+
+#### Scheduled run (December 2, 2026)
+
+Two dates matter here, and they differ:
 
 - **Refresh execution date: December 2, 2026**, when the workflow ran and committed the new file.
 - **Latest activity date in the data: December 1, 2026**, the most recent application, issue or completion date among the permits. This is the date shown as "Data through …" on the dashboards.
@@ -122,6 +126,19 @@ The first scheduled run completed successfully and was verified end to end. Two 
 | Published file | The raw URL serves a file byte-identical to the committed one |
 | Dashboards | Both public pages showed 194,564 records and data through December 1, 2026, without a site rebuild |
 | Figures | Dashboard figures matched independent DuckDB queries on the refreshed file |
+
+#### Manual run (December 3, 2026 UTC)
+
+| Check | Result |
+|---|---|
+| Run | [`refresh-data` #2](https://github.com/Susie0718/seattle-building-permits/actions/runs/47046330509), manual trigger, success in 39 seconds (05:57 UTC; the evening of December 2 in Seattle) |
+| Data change | 42 existing records updated by the City, none added or removed; still 194,564 records with a latest activity date of December 1, 2026 |
+| Commit | `8d0a41b`, committed and pushed automatically by `github-actions[bot]`; only the Parquet file changed |
+| Warnings | No GitHub Actions warnings; the earlier Node.js 20 deprecation warning is gone with `actions/checkout@v5` and `actions/setup-python@v6` |
+| Validation script | 217 checks passed, 0 failed, 1 expected warning (`expires_date` was empty in the November snapshot and is now populated) |
+| Dashboards | Both public pages loaded the updated file, and their headline figures matched independent DuckDB queries under seven filter settings |
+
+**Not yet tested:** a run in which the source data has not changed. The workflow is designed to make no commit in that case, but both runs so far found changes.
 
 ## Analytical definitions
 
