@@ -115,7 +115,7 @@ source: building_permits is duckdb.table('https://raw.githubusercontent.com/Susi
     #" Raw estimated project cost on any permit, including unissued applications and demolition permits that copy the building permit's cost. Use estimated_cost or the cost measures.
     est_project_cost
 
-    #" Officially defined but empty in every record.
+    #" Expiration date as published. Empty in every record of the original November 2026 snapshot; populated for most records (141,707 of 194,564) since the December 2, 2026 refresh. Not used in any measure.
     expires_date
 
     #" Raw city text with case variants and typos (SEATTLE, Seattle, SEATTTLE...).

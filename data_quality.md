@@ -106,7 +106,7 @@ treat them in the semantic model, where the choice is visible and reversible.
 | `latitude`/`longitude` NULL | 1,146 | "May be missing for a small number of permits considered 'unaddressable.'" |
 | `est_project_cost` NULL | 35,244 | "We do not collect the estimated project cost for all permit types." |
 | `description` may be cut short (max length 499) | n/a | "Very long descriptions have been truncated." |
-| `expires_date` NULL in every row | 194,541 | Defined officially, but no values are published. Kept as an empty column. |
+| `expires_date` NULL in every row of the original snapshot | 194,541 of 194,541 (original November 2026 snapshot) | Defined officially, but that snapshot contains no values. The source has since begun publishing them: the December 2, 2026 refresh has values in 141,707 of 194,564 rows. Kept as published; not used in any measure. |
 
 ### Observed: suspect values, preserved
 
